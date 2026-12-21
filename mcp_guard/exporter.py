@@ -13,12 +13,14 @@ def export_trace(path, case_id, exclude_blocked=False, tool_names=None, result_k
                 record = json.loads(line, parse_constant=lambda x: (_ for _ in ()).throw(ValueError('nonfinite')))
                 if not isinstance(record, dict) or record.get('type') not in ('exchange', 'notification'):
                     raise ValueError('invalid record')
-                records.append(record)
+                records.append((number, record))
             except (ValueError, TypeError) as exc:
                 raise ValueError(f'invalid record at line {number}') from exc
     if not records:
         raise ValueError('empty recording')
-    exchanges = sorted((r for r in records if r['type'] == 'exchange'), key=lambda r: r.get('ts', 0))
+    exchanges = [r for number, r in sorted(
+        ((number, r) for number, r in records if r['type'] == 'exchange'),
+        key=lambda item: (item[1].get('seq') if type(item[1].get('seq')) is int and item[1]['seq'] > 0 else item[0], item[0]))]
     calls, blocked, retrieved = [], [], []
     output = ''
     errors = 0

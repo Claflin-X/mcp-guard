@@ -6,9 +6,10 @@ import tempfile
 import zipapp
 from pathlib import Path
 
-from .config import build_proxy, load_config
+from .config import build_http_proxy, build_proxy, load_config, load_pipeline_from_config
 from .exporter import export_trace
 from .pipeline import ConfigError, PluginError
+from .replay import ReplayServer
 
 def init(directory, force=False):
     root = Path(directory)
@@ -48,16 +49,47 @@ def main(argv=None):
     p = subs.add_parser('init'); p.add_argument('--dir', default='.'); p.add_argument('--force', action='store_true')
     p = subs.add_parser('proxy'); p.add_argument('--config', required=True); p.add_argument('command', nargs=argparse.REMAINDER)
     p = subs.add_parser('export'); p.add_argument('--input', required=True); p.add_argument('--out', required=True); p.add_argument('--case-id', required=True); p.add_argument('--exclude-blocked', action='store_true')
+    p = subs.add_parser('replay'); p.add_argument('--recording', required=True); p.add_argument('--mode', choices=('exact', 'sequence'), default='exact'); p.add_argument('--config'); p.add_argument('--include-blocked', action='store_true')
     p = subs.add_parser('pack'); p.add_argument('--out', default='dist/mcp-guard.pyz')
+    p = subs.add_parser('http-proxy')
+    p.add_argument('--config', required=True)
+    p.add_argument('--host')
+    p.add_argument('--port', type=int)
+    p.add_argument('--path')
+    p.add_argument('--upstream-url')
     args = parser.parse_args(argv)
     try:
         if args.action == 'init':
             init(args.dir, args.force)
+        elif args.action == 'http-proxy':
+            try:
+                data, base = load_config(args.config, validate_upstream=False)
+                proxy = build_http_proxy(data, base, host=args.host, port=args.port,
+                                         path=args.path, upstream_url=args.upstream_url)
+                try:
+                    host, port = proxy.server_address
+                    print(f'Listening on http://{host}:{port}{proxy.path}', file=sys.stderr, flush=True)
+                    proxy.serve_forever()
+                finally:
+                    proxy.shutdown()
+            except KeyboardInterrupt:
+                return 0
+            except (ConfigError, PluginError, OSError, ValueError, TypeError, OverflowError):
+                print('HTTP proxy startup failed: check configuration, environment, plugins and bind address', file=sys.stderr)
+                return 2
         elif args.action == 'proxy':
             cmd = args.command
             if cmd and cmd[0] == '--': cmd = cmd[1:]
             data, base = load_config(args.config)
             return build_proxy(data, base, cmd or None).run()
+        elif args.action == 'replay':
+            pipeline = load_pipeline_from_config(args.config) if args.config else None
+            try:
+                server = ReplayServer(args.recording, mode=args.mode, pipeline=pipeline, include_blocked=args.include_blocked)
+            except Exception:
+                if pipeline is not None: pipeline.close()
+                raise
+            return server.run()
         elif args.action == 'export':
             trace = export_trace(args.input, args.case_id, args.exclude_blocked)
             path = Path(args.out); path.parent.mkdir(parents=True, exist_ok=True)

@@ -23,14 +23,14 @@ def _number(s):
         raise ConfigError('non-finite JSON number')
     return value
 
-def load_config(path):
+def load_config(path, *, validate_upstream=True):
     path = Path(path).resolve()
     try:
         with path.open(encoding='utf-8') as f:
             data = json.load(f, object_pairs_hook=_object, parse_constant=_number, parse_float=_number)
-        if not isinstance(data, dict) or set(data) - {'upstream', 'middlewares'}:
+        if not isinstance(data, dict) or set(data) - {'upstream', 'middlewares', 'http_upstream', 'listen'}:
             raise ConfigError('invalid top-level configuration')
-        upstream = data.get('upstream', {})
+        upstream = data.get('upstream', {}) if validate_upstream else {}
         if not isinstance(upstream, dict) or set(upstream) - {'cmd', 'cwd', 'env', 'shutdown_timeout_s'}:
             raise ConfigError('invalid upstream')
         if 'cmd' in upstream:
@@ -82,6 +82,19 @@ def build_proxy(data, base_dir, cmd=None):
         return value
     for key, value in upstream.get('env', {}).items():
         env[key] = re.sub(r'\$\{([A-Za-z_][A-Za-z0-9_]*)\}', expand, value)
+    pipeline = build_pipeline(data, base_dir)
+    try:
+        return StdioProxy(command, pipeline, cwd=upstream.get('cwd'), env=env,
+                          shutdown_timeout_s=upstream.get('shutdown_timeout_s', 5.0))
+    except Exception:
+        pipeline.close()
+        raise
+
+def load_pipeline_from_config(path):
+    data, base_dir = load_config(path, validate_upstream=False)
+    return build_pipeline(data, base_dir)
+
+def build_pipeline(data, base_dir):
     nodes = []
     classes = {'builtin:policy': PolicyMiddleware, 'builtin:redact': RedactMiddleware, 'builtin:recorder': RecorderMiddleware}
     try:
@@ -92,8 +105,72 @@ def build_proxy(data, base_dir, cmd=None):
                 options['out'] = str(Path(base_dir) / options['out'])
             middleware = load_plugin(item['path'], options, base_dir=base_dir) if typ == 'plugin' else classes[typ](options)
             nodes.append(Node(item.get('name', typ), middleware, item.get('fail_mode', 'closed')))
-        return StdioProxy(command, Pipeline(nodes), cwd=upstream.get('cwd'), env=env,
-                          shutdown_timeout_s=upstream.get('shutdown_timeout_s', 5.0))
+        return Pipeline(nodes)
     except Exception:
         Pipeline(nodes).close()
+        raise
+
+
+def build_http_proxy(data, base_dir, *, host=None, port=None, path=None, upstream_url=None):
+    from urllib.parse import urlsplit
+    from .http_proxy import HttpProxy
+
+    remote = data.get('http_upstream', {})
+    local = data.get('listen', {})
+    if not isinstance(remote, dict) or set(remote) - {'url', 'headers', 'timeout_s'}:
+        raise ConfigError('invalid http_upstream')
+    if not isinstance(local, dict) or set(local) - {'host', 'port', 'path'}:
+        raise ConfigError('invalid listen')
+    host = local.get('host', '127.0.0.1') if host is None else host
+    port = local.get('port', 8787) if port is None else port
+    path = local.get('path', '/mcp') if path is None else path
+    if (not isinstance(host, str) or not host.strip() or type(port) is not int
+            or not 0 <= port <= 65535 or not isinstance(path, str)
+            or not path.startswith('/') or re.search(r'[\s?#\x00-\x1f]', path)):
+        raise ConfigError('invalid listen address or path')
+    url = remote.get('url') if upstream_url is None else upstream_url
+    try:
+        if (not isinstance(url, str) or not url.startswith(('http://', 'https://'))
+                or re.search(r'[\x00-\x20\x7f#\\]', url)):
+            raise ValueError
+        target = urlsplit(url)
+        if (not target.hostname or target.username is not None or target.port == 0
+                or target.netloc.endswith(':') or target.netloc.startswith('[')
+                and not re.fullmatch(r'\[[^\]]+\](?::[0-9]+)?', target.netloc)):
+            raise ValueError
+        if ':' not in target.hostname:
+            for label in target.hostname.rstrip('.').encode('idna').split(b'.'):
+                if not re.fullmatch(rb'[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?', label):
+                    raise ValueError
+    except ValueError:
+        raise ConfigError('invalid http_upstream url') from None
+    timeout = remote.get('timeout_s', 30.0)
+    if type(timeout) not in (float, int) or not 0 < timeout < math.inf:
+        raise ConfigError('invalid http_upstream timeout')
+    raw = remote.get('headers', {})
+    if not isinstance(raw, dict):
+        raise ConfigError('invalid http_upstream headers')
+    secrets = set()
+
+    def expand(match):
+        value = os.environ.get(match[1])
+        if not value:
+            raise ConfigError('missing or empty HTTP header environment variable')
+        secrets.add(value)
+        return value
+
+    headers = {}
+    for key, template in raw.items():
+        if (not isinstance(template, str) or not isinstance(key, str)
+                or not re.fullmatch(r"[!#$%&'*+.^_|~0-9a-zA-Z-]+", key)):
+            raise ConfigError('invalid HTTP header')
+        value = re.sub(r'\$\{([A-Za-z_][A-Za-z0-9_]*)\}', expand, template)
+        if re.search(r'[^\t\x20-\x7e\x80-\xff]', value):
+            raise ConfigError('invalid HTTP header value')
+        headers[key.lower()] = value
+    pipeline = build_pipeline(data, base_dir)
+    try:
+        return HttpProxy((host, port), path, target, headers, timeout, secrets, pipeline)
+    except BaseException:
+        pipeline.close()
         raise

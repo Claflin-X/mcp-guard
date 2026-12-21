@@ -135,6 +135,7 @@ class RecorderMiddleware(Middleware):
         self.file = path.open('a', encoding='utf-8')
         self.lock = threading.Lock()
         self.meta_key = 'recorder:' + str(id(self))
+        self.seq = 0
 
     def snapshot(self, message):
         return _redact(message, self.keys, self.truncate)
@@ -145,12 +146,15 @@ class RecorderMiddleware(Middleware):
             self.file.flush()
 
     def on_request(self, message, ctx):
-        ctx.meta[self.meta_key] = (time.time(), self.snapshot(message))
+        with self.lock:
+            self.seq += 1
+            seq = self.seq
+        ctx.meta[self.meta_key] = (time.time(), self.snapshot(message), seq)
         return RequestAction.forward(message)
 
     def on_response(self, message, ctx):
-        ts, request = ctx.meta.get(self.meta_key, (time.time(), None))
-        self.write(dict(type='exchange', ts=ts, direction=ctx.direction, req_id=ctx.req_id,
+        ts, request, seq = ctx.meta.get(self.meta_key, (time.time(), None, None))
+        self.write(dict(type='exchange', seq=seq, ts=ts, direction=ctx.direction, req_id=ctx.req_id,
                         method=ctx.method, tool_name=ctx.tool_name, blocked=ctx.blocked,
                         latency_ms=ctx.latency_ms, request=request, response=self.snapshot(message)))
         return message
