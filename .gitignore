@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+dist/
+demo/
+logs/
+out/
+_cross_check/
+.DS_Store
