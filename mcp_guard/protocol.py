@@ -95,7 +95,7 @@ class Pending:
     req_id: int | str
     method: str
     tool_name: str | None
-    started_at: float = field(default_factory=time.monotonic)
+    started_at: float = field(default_factory=lambda: time.perf_counter())
     meta: dict = field(default_factory=dict)
 
 

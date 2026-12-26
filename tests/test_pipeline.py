@@ -21,6 +21,18 @@ class PipelineTests(unittest.TestCase):
         self.ctx = CallContext(CLIENT_TO_SERVER, "x", req_id=0)
         self.err = io.StringIO()
 
+    def test_short_request_latency(self):
+        from mcp_guard.protocol import Pending
+
+        with patch("time.perf_counter", side_effect=[10, 10.00025, 11, 11.0005]):
+            direct = CallContext(CLIENT_TO_SERVER, "x", req_id=0)
+            Pipeline().on_response(RES, direct)
+            pending = Pending(0, "x", None)
+            stdio = CallContext(CLIENT_TO_SERVER, started_at=pending.started_at)
+            Pipeline().on_response(RES, stdio)
+        self.assertAlmostEqual(direct.latency_ms, 0.25)
+        self.assertAlmostEqual(stdio.latency_ms, 0.5)
+
     def test_order_and_unwind(self):
         events = []
 

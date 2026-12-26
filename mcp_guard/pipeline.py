@@ -27,7 +27,7 @@ class CallContext:
     method: str | None = None
     tool_name: str | None = None
     req_id: int | str | None = None
-    started_at: float = field(default_factory=time.monotonic)
+    started_at: float = field(default_factory=lambda: time.perf_counter())
     latency_ms: float | None = None
     blocked: bool = False
     meta: dict = field(default_factory=dict)
@@ -136,7 +136,7 @@ class Pipeline:
         return message
 
     def _unwind(self, message, ctx, nodes):
-        ctx.latency_ms = (time.monotonic() - ctx.started_at) * 1000
+        ctx.latency_ms = (time.perf_counter() - ctx.started_at) * 1000
         for node in reversed(nodes):
             message = self._invoke(node, "response", message, ctx)
         return message
