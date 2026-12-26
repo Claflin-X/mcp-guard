@@ -18,9 +18,13 @@ jobs:
           python-version: '3.12'
 
       - name: Compile and test with the standard library only
+        timeout-minutes: 3
         shell: python -I -S -B {0}
         run: |
+          import os
           import py_compile
+          import threading
+          import traceback
           import sys
           import tempfile
           import unittest
@@ -32,7 +36,19 @@ jobs:
 
           sys.path.insert(0, str(Path.cwd()))
           suite = unittest.defaultTestLoader.discover('tests')
-          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          def timeout():
+              for frame in sys._current_frames().values():
+                  stack = traceback.extract_stack(frame)
+                  locations = [f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in stack]
+                  print("::error::Test timeout " + " -> ".join(locations), flush=True)
+              os._exit(1)
+
+          watchdog = threading.Timer(60, timeout)
+          watchdog.start()
+          try:
+              result = unittest.TextTestRunner(verbosity=2).run(suite)
+          finally:
+              watchdog.cancel()
           if not result.wasSuccessful() or result.testsRun <= len(result.skipped):
               raise SystemExit("Tests failed or no non-skipped tests ran")
 
