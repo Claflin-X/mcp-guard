@@ -1,5 +1,7 @@
 # mcp-guard (v0.2.0)
 
+[![Python CI](https://github.com/Claflin-X/mcp-guard/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/Claflin-X/mcp-guard/actions/workflows/ci.yml)
+
 零第三方依赖、纯 Python 3.10+ 标准库实现的通用 MCP 代理、策略拦截、流量录制与离线回放工具。同时支持本地 `stdio` 透明代理、离线确定性 `replay` 回放桩与远程 **Streamable HTTP（同步 JSON + SSE 流式）** 反向代理，支持外部 `.py` 插件热挂载、一键导出 `agent-gate` 标准轨迹及单文件 `.pyz` 分发。
 
 ## 核心特性
