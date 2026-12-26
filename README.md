@@ -4,6 +4,18 @@
 
 零第三方依赖、纯 Python 3.10+ 标准库实现的通用 MCP 代理、策略拦截、流量录制与离线回放工具。同时支持本地 `stdio` 透明代理、离线确定性 `replay` 回放桩与远程 **Streamable HTTP（同步 JSON + SSE 流式）** 反向代理，支持外部 `.py` 插件热挂载、一键导出 `agent-gate` 标准轨迹及单文件 `.pyz` 分发。
 
+## 30 秒演示 · 用户只问退款条件，谁拦住了直接退款？
+
+同一组调用进入真实 stdio 代理。禁用策略时，模拟上游收到 1 次退款；开启策略后收到 0 次，代理返回 `-32001`。两边的订单查询都成功。
+
+![用户只问退款条件，谁拦住了直接退款？](examples/security_demo/comparison.gif)
+
+```bash
+python -I -S -B examples/security_demo/run_demo.py
+```
+
+仅用标准库，模拟 Agent 和订单，无真实模型或交易。[查看架构图、三仓联调与验收结果](examples/security_demo/README.md)
+
 ## 核心特性
 
 - **零依赖单文件交付**：仅使用 Python 3.10+ 标准库，可打包为 `dist/mcp-guard.pyz` 直接拷入离线环境运行，且打包后依然支持加载宿主机磁盘上的外部 `.py` 插件。
