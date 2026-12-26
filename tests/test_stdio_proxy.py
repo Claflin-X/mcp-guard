@@ -49,6 +49,7 @@ for raw in sys.stdin.buffer:
     if mode == "noise":
         sys.stderr.write("log" * 100000 + "\n")
         sys.stderr.flush()
+    if mode == "junk":
         print("debug junk")
         print("{}")
     if mode == "slow":
@@ -179,8 +180,14 @@ class BridgeTests(unittest.TestCase):
     def test_noise(self):
         out = self.bridge("noise", [request(0, "x")])
         self.assertEqual(out, [dict(jsonrpc="2.0", id=0, result="tools/call")])
-        self.assertIn("log" * 100000, self.logs)
-        self.assertIn("discarded frame", self.logs)
+        # Proxy diagnostics can interleave with chunks of child stderr.
+        # Test malformed stdout separately so the payload can be checked exactly.
+        self.assertEqual(self.logs.splitlines()[1], "log" * 100000)
+
+    def test_discard_invalid_server_frames(self):
+        out = self.bridge("junk", [request(0, "x")])
+        self.assertEqual(out, [dict(jsonrpc="2.0", id=0, result="tools/call")])
+        self.assertEqual(self.logs.count("discarded frame"), 2)
 
     def test_invalid_client(self):
         out = self.bridge("echo", [b"bad\n", b"{}\n", request(1, "ok")])
